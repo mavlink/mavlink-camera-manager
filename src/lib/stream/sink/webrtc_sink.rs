@@ -31,6 +31,11 @@ use super::{
 
 const PLAYOUT_DELAY_URI: &str = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
 const PLAYOUT_DELAY_EXT_ID: u8 = 13;
+/// A session whose offer got no answer after this long is considered abandoned
+/// (the client retried `startSession` instead of answering).
+const NO_ANSWER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// An answered session that has not reached `Connected` after this long is considered abandoned.
+const NOT_CONNECTED_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether the peer connection reached a state it cannot come back from.
 fn is_peer_connection_ended(state: gst_webrtc::WebRTCPeerConnectionState) -> bool {
@@ -780,6 +785,14 @@ impl WebRTCSink {
     pub fn handle_ice(&self, sdp_m_line_index: &u32, candidate: &str) -> Result<()> {
         self.downgrade()
             .handle_ice(&self.webrtcbin, sdp_m_line_index, candidate)
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.sender.is_closed()
+            || self
+                .stats
+                .lock()
+                .is_ok_and(|stats| stats.is_stale(stats.started_at.elapsed()))
     }
 
     pub fn bind(&self) -> &BindAnswer {
@@ -1738,6 +1751,20 @@ impl SessionStats {
         }
     }
 
+    /// Whether the session is dead or going nowhere, given its `age`: the peer
+    /// connection ended, the offer got no answer within `NO_ANSWER_GRACE`, or
+    /// it never reached `Connected` within `NOT_CONNECTED_GRACE`. A
+    /// connected session, or one still negotiating, is never stale.
+    pub fn is_stale(&self, age: std::time::Duration) -> bool {
+        use gst_webrtc::WebRTCPeerConnectionState as State;
+        match self.peer_connection_state {
+            Some(state) if is_peer_connection_ended(state) => true,
+            Some(State::Connected) => false,
+            _ if self.answer_received_at.is_none() => age > NO_ANSWER_GRACE,
+            _ => age > NOT_CONNECTED_GRACE,
+        }
+    }
+
     /// Heuristic label for the most likely reason a session never
     /// reached `Connected`. Used by the FailSafeKiller to turn a bare
     /// "timeout after 30 s" warning into actionable context.
@@ -1767,6 +1794,57 @@ impl SessionStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stats(state: Option<gst_webrtc::WebRTCPeerConnectionState>, answered: bool) -> SessionStats {
+        let mut stats = SessionStats::new();
+        stats.peer_connection_state = state;
+        if answered {
+            stats.answer_received_at = Some(std::time::Instant::now());
+        }
+        stats
+    }
+
+    const YOUNG: std::time::Duration = std::time::Duration::from_millis(100);
+    const OLD: std::time::Duration = std::time::Duration::from_secs(3600);
+
+    #[test]
+    fn stale_connected_session_is_never_stale() {
+        use gst_webrtc::WebRTCPeerConnectionState::Connected;
+        assert!(!stats(Some(Connected), true).is_stale(OLD));
+    }
+
+    #[test]
+    fn stale_ended_peer_is_stale_immediately() {
+        use gst_webrtc::WebRTCPeerConnectionState::*;
+        for state in [Failed, Disconnected, Closed] {
+            assert!(stats(Some(state), true).is_stale(YOUNG), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn stale_fresh_unanswered_session_is_kept() {
+        // A legitimate second stream is unanswered for a moment.
+        assert!(!stats(None, false).is_stale(YOUNG));
+    }
+
+    #[test]
+    fn stale_unanswered_session_is_dropped_after_answer_grace() {
+        // A retried startSession means the client never answered the old offer.
+        assert!(stats(None, false).is_stale(NO_ANSWER_GRACE + YOUNG));
+    }
+
+    #[test]
+    fn stale_answered_session_is_kept_while_connecting() {
+        use gst_webrtc::WebRTCPeerConnectionState::Connecting;
+        let age = NO_ANSWER_GRACE + YOUNG;
+        assert!(!stats(Some(Connecting), true).is_stale(age));
+    }
+
+    #[test]
+    fn stale_answered_session_is_dropped_if_it_never_connects() {
+        use gst_webrtc::WebRTCPeerConnectionState::Connecting;
+        assert!(stats(Some(Connecting), true).is_stale(NOT_CONNECTED_GRACE + YOUNG));
+    }
 
     /// Build a minimal offer SDP shaped like what `webrtcbin` emits for
     /// a single codec media line. `encoding` is the codec name as it
