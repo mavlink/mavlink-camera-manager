@@ -663,24 +663,24 @@ pub fn excise_single_element(element: &gst::Element) -> Result<()> {
         .unwrap_or_default();
 
     debug!(
-        "Excising {name}: unlinking {upstream_elem}:{} → {name} → {downstream_elem}:{}",
+        "Excising {name}: unlinking {upstream_elem}:{} -> {name} -> {downstream_elem}:{}",
         upstream_pad.name(),
         downstream_pad.name(),
     );
 
     upstream_pad
         .unlink(&sink_pad)
-        .map_err(|e| anyhow!("unlink upstream→element: {e}"))?;
+        .map_err(|error| anyhow!("unlink upstream->element: {error}"))?;
     src_pad
         .unlink(&downstream_pad)
-        .map_err(|e| anyhow!("unlink element→downstream: {e}"))?;
+        .map_err(|error| anyhow!("unlink element->downstream: {error}"))?;
 
     upstream_pad
         .link(&downstream_pad)
-        .map_err(|e| anyhow!("relink upstream→downstream: {e:?}"))?;
+        .map_err(|error| anyhow!("relink upstream->downstream: {error:?}"))?;
 
     debug!(
-        "Excising {name}: relinked {upstream_elem}:{} → {downstream_elem}:{}",
+        "Excising {name}: relinked {upstream_elem}:{} -> {downstream_elem}:{}",
         upstream_pad.name(),
         downstream_pad.name(),
     );
