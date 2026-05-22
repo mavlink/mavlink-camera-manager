@@ -6,7 +6,7 @@ pub mod runner;
 #[cfg(target_os = "linux")]
 pub mod v4l_pipeline;
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use enum_dispatch::enum_dispatch;
@@ -209,26 +209,35 @@ impl PipelineState {
 
         // Link the Sink
         let pipeline = &self.pipeline;
+        let start_before_link = matches!(sink, Sink::WebRTC(_));
+
+        // WebRTC negotiates as soon as codec-preferences are set in link(), so
+        // the pipeline must publish fixed upstream RTP caps before the sink is
+        // linked and allowed to build codec-preferences.
+        if start_before_link {
+            let rtp_caps_ready = async {
+                ensure_pipeline_playing(pipeline, pipeline_id)
+                    .await
+                    .context(format!(
+                        "Failed starting Pipeline {pipeline_id} before WebRTC link"
+                    ))?;
+                let tee_sink = tee
+                    .static_pad("sink")
+                    .context(format!("No sink pad for RTP tee of Pipeline {pipeline_id}"))?;
+                wait_for_rtp_caps(&tee_sink).await
+            };
+            if let Err(error) = rtp_caps_ready.await {
+                tee.release_request_pad(&tee_src_pad);
+                return Err(error);
+            }
+        }
+
         sink.link(pipeline, pipeline_id, tee_src_pad)?;
         let sink_id = &sink.get_id();
 
         // Start the pipeline if not playing yet
-        if pipeline.current_state() != gst::State::Playing
-            && let Err(error) = pipeline.set_state(gst::State::Playing)
-        {
-            sink.unlink(pipeline, pipeline_id)?;
-            return Err(anyhow!(
-                "Failed starting Pipeline {pipeline_id}. Reason: {error:#?}"
-            ));
-        }
-
-        if let Err(error) = wait_for_element_state_async(
-            gst::prelude::ObjectExt::downgrade(pipeline),
-            gst::State::Playing,
-            100,
-            2,
-        )
-        .await
+        if !start_before_link
+            && let Err(error) = ensure_pipeline_playing(pipeline, pipeline_id).await
         {
             let _ = pipeline.set_state(gst::State::Null);
             sink.unlink(pipeline, pipeline_id)?;
@@ -334,4 +343,60 @@ impl PipelineState {
 
         Ok(())
     }
+}
+
+async fn ensure_pipeline_playing(pipeline: &gst::Pipeline, pipeline_id: &uuid::Uuid) -> Result<()> {
+    if pipeline.current_state() != gst::State::Playing
+        && let Err(error) = pipeline.set_state(gst::State::Playing)
+    {
+        return Err(anyhow!(
+            "Failed starting Pipeline {pipeline_id}. Reason: {error:#?}"
+        ));
+    }
+
+    wait_for_element_state_async(
+        gst::prelude::ObjectExt::downgrade(pipeline),
+        gst::State::Playing,
+        100,
+        2,
+    )
+    .await
+    .map_err(|error| {
+        anyhow!("Failed setting Pipeline {pipeline_id} to Playing state. Reason: {error:?}")
+    })
+}
+
+const RTP_CAPS_TIMEOUT: Duration = Duration::from_secs(10);
+const RTP_CAPS_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Whether `caps` describe the H.264 / H.265 RTP video that WebRTC can carry.
+fn is_video_rtp(caps: &gst::CapsRef) -> bool {
+    caps.structure(0).is_some_and(|structure| {
+        structure.name() == "application/x-rtp"
+            && structure
+                .get::<&str>("media")
+                .is_ok_and(|media| media == "video")
+            && matches!(
+                structure.get::<&str>("encoding-name").unwrap_or(""),
+                "H264" | "H265"
+            )
+    })
+}
+
+/// Poll the stored caps instead of probing the caps event: a sink pad runs its
+/// probes before the tee forwards the event and stores the caps only after, so
+/// a probe added while the event is inside the tee misses it for good.
+async fn wait_for_rtp_caps(tee_sink: &gst::Pad) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + RTP_CAPS_TIMEOUT;
+    while !tee_sink
+        .current_caps()
+        .is_some_and(|caps| is_video_rtp(&caps))
+    {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow!("No RTP caps on the tee after {RTP_CAPS_TIMEOUT:?}"));
+        }
+        tokio::time::sleep(RTP_CAPS_POLL_INTERVAL).await;
+    }
+
+    Ok(())
 }
