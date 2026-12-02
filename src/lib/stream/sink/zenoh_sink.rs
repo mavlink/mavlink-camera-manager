@@ -290,8 +290,8 @@ impl ZenohSink {
             .qos(false)
             .callbacks(appsink_callbacks)
             .build();
-        try_set_property(_appsink.upcast_ref(), "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
-        try_set_property(_appsink.upcast_ref(), "silent", true);
+        try_set_property(&_appsink, "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
+        try_set_property(&_appsink, "silent", true);
 
         let pipeline = gst::Pipeline::builder()
             .name(format!("pipeline-zenoh-sink-{sink_id}"))

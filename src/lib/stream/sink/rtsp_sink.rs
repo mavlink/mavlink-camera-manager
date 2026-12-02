@@ -295,8 +295,8 @@ impl RtspSink {
             .qos(false)
             .callbacks(appsink_callbacks)
             .build();
-        try_set_property(appsink.upcast_ref(), "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
-        try_set_property(appsink.upcast_ref(), "silent", true);
+        try_set_property(&appsink, "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
+        try_set_property(&appsink, "silent", true);
 
         let flow_handle = if let Some(persistent) = persistent.and_then(|p| p.flow_handle) {
             persistent.update_valve(valve.clone());

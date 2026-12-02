@@ -590,7 +590,11 @@ async fn wait_for_video_capture_configuration(
 /// panicking.  For enum-typed properties the value is resolved via
 /// [`gst::glib::EnumClass`]: `i32` values are mapped by numeric value, and
 /// `&str` values are looked up by nick.
-pub fn try_set_property(element: &gst::Element, name: &str, value: impl Into<gst::glib::Value>) {
+pub fn try_set_property(
+    element: &impl IsA<gst::glib::Object>,
+    name: &str,
+    value: impl Into<gst::glib::Value>,
+) {
     let Some(pspec) = element.find_property(name) else {
         warn!(
             "Property '{name}' not found on element '{}'",
