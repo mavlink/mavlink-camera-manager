@@ -864,3 +864,39 @@ pub fn dump_bin_elements(bin: &gst::Bin, label: &str) {
 
     info!("{out}");
 }
+
+/// Removes launch-string properties that GStreamer older than 1.18 does not have.
+/// `gst::parse::launch` returns a hard error for an unknown property on most elements
+/// (`rtph264pay`, `rtph265pay`), so we must not pass `aggregate-mode` to them on 1.16.
+/// `rtspsrc` silently ignores an unknown `is-live`, so it needs no change.
+pub fn adapt_launch_description(description: &str) -> std::borrow::Cow<'_, str> {
+    if gst::version() >= (1, 18, 0, 0) {
+        return description.into();
+    }
+
+    description
+        .split(' ')
+        .filter(|token| !token.starts_with("aggregate-mode="))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
+}
+
+#[cfg(test)]
+mod adapt_launch_description_tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_mode_is_kept_only_when_supported() {
+        gst::init().unwrap();
+        let description = "rtph264pay aggregate-mode=none pt=96 ! fakesink";
+        let adapted = adapt_launch_description(description);
+        if gst::version() < (1, 18, 0, 0) {
+            assert_eq!(adapted, "rtph264pay pt=96 ! fakesink");
+        } else {
+            assert_eq!(adapted, description);
+        }
+        // The adapted string must always parse on the installed GStreamer.
+        gst::parse::launch(&adapted).unwrap();
+    }
+}
