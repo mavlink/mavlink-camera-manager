@@ -176,28 +176,25 @@ pub fn wait_for_element_state<T: IsA<gst::Element>>(
     polling_time_millis: u64,
     timeout_time_secs: u64,
 ) -> Result<()> {
-    let mut trials = 1000 * timeout_time_secs / polling_time_millis;
+    let trials = 1000 * timeout_time_secs / polling_time_millis;
 
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(polling_time_millis));
+    for attempt in 0..=trials {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(polling_time_millis));
+        }
 
         let Some(element) = element_weak.upgrade() else {
             return Err(anyhow!("Cannot access Element"));
         };
 
         if element.current_state() == state {
-            break;
-        }
-
-        trials = trials.saturating_sub(1);
-        if trials == 0 {
-            return Err(anyhow!(
-                "set state timed-out ({timeout_time_secs:?} seconds)"
-            ));
+            return Ok(());
         }
     }
 
-    Ok(())
+    Err(anyhow!(
+        "set state timed-out ({timeout_time_secs:?} seconds)"
+    ))
 }
 
 pub fn wait_for_element_state_sync(
@@ -206,24 +203,21 @@ pub fn wait_for_element_state_sync(
     polling_time_millis: u64,
     timeout_time_secs: u64,
 ) -> Result<()> {
-    let mut trials = 1000 * timeout_time_secs / polling_time_millis;
+    let trials = 1000 * timeout_time_secs / polling_time_millis;
 
-    loop {
-        std::thread::sleep(std::time::Duration::from_millis(polling_time_millis));
-
-        if element.current_state() == state {
-            break;
+    for attempt in 0..=trials {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(polling_time_millis));
         }
 
-        trials = trials.saturating_sub(1);
-        if trials == 0 {
-            return Err(anyhow!(
-                "set state timed-out ({timeout_time_secs:?} seconds)"
-            ));
+        if element.current_state() == state {
+            return Ok(());
         }
     }
 
-    Ok(())
+    Err(anyhow!(
+        "set state timed-out ({timeout_time_secs:?} seconds)"
+    ))
 }
 
 pub async fn wait_for_element_state_async(
@@ -232,30 +226,27 @@ pub async fn wait_for_element_state_async(
     polling_time_millis: u64,
     timeout_time_secs: u64,
 ) -> Result<()> {
-    let mut trials = 1000 * timeout_time_secs / polling_time_millis;
+    let trials = 1000 * timeout_time_secs / polling_time_millis;
 
     let mut period = tokio::time::interval(tokio::time::Duration::from_millis(polling_time_millis));
 
-    loop {
-        period.tick().await;
+    for attempt in 0..=trials {
+        if attempt > 0 {
+            period.tick().await;
+        }
 
         let Some(element) = element_weak.upgrade() else {
             return Err(anyhow!("Cannot access Element"));
         };
 
         if element.current_state() == state {
-            break;
-        }
-
-        trials = trials.saturating_sub(1);
-        if trials == 0 {
-            return Err(anyhow!(
-                "set state timed-out ({timeout_time_secs:?} seconds)"
-            ));
+            return Ok(());
         }
     }
 
-    Ok(())
+    Err(anyhow!(
+        "set state timed-out ({timeout_time_secs:?} seconds)"
+    ))
 }
 
 fn make_source_description_from_stream_uri(stream_uri: &url::Url) -> Result<String> {
