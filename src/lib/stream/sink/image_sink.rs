@@ -363,8 +363,8 @@ impl ImageSink {
             .qos(false)
             .callbacks(appsink_callbacks)
             .build();
-        try_set_property(appsink.upcast_ref(), "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
-        try_set_property(appsink.upcast_ref(), "silent", true);
+        try_set_property(&appsink, "leaky-type", 2); // (0) is 'none'; (1) is 'upstream'; (2) is 'downstream'
+        try_set_property(&appsink, "silent", true);
 
         // Create the pipeline
         let pipeline = gst::Pipeline::builder()
@@ -455,7 +455,7 @@ impl ImageSink {
             .qos(false)
             .callbacks(encode_appsink_callbacks)
             .build();
-        try_set_property(encode_appsink.upcast_ref(), "silent", true);
+        try_set_property(&encode_appsink, "silent", true);
 
         let _encode_elements: Vec<gst::Element> = vec![
             enc_videoscale,
