@@ -86,6 +86,13 @@ impl SinkInterface for WebRTCSink {
             let webrtcbin_sink_pad = webrtcbin_sink_pad_guard
                 .as_ref()
                 .context("webrtcbin_sink_pad already consumed")?;
+            // The pad's "transceiver" property exists only from GStreamer 1.18.
+            if webrtcbin_sink_pad.find_property("transceiver").is_none() {
+                return Err(anyhow!(
+                    "WebRTC sink needs GStreamer 1.18 or newer: webrtcbin sink pad has no \"transceiver\" property (found {})",
+                    gst::version_string()
+                ));
+            }
             webrtcbin_sink_pad.property::<gst_webrtc::WebRTCRTPTransceiver>("transceiver")
         };
         try_set_property(
