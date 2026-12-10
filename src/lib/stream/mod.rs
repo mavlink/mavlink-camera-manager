@@ -1576,4 +1576,74 @@ mod tests {
             "unmatched candidate should remain in the list"
         );
     }
+
+    #[tokio::test]
+    #[serial]
+    async fn thumbnail_cooldown_resets_when_add_consumer_fails() {
+        crate::settings::manager::init(Some(&settings_file())).await;
+        crate::settings::manager::clear_blocked_sources();
+        crate::stream::manager::remove_all_streams().await.unwrap();
+
+        let source = format!("Redirect-{}", uuid::Uuid::new_v4());
+        let mut video_and_stream_information = redirect_stream(
+            "cooldown-error-test",
+            "rtsp://127.0.0.1:8554/cooldown-error-test",
+        );
+        video_and_stream_information.video_source =
+            VideoSourceType::Redirect(VideoSourceRedirect {
+                name: "Redirect source".into(),
+                source: VideoSourceRedirectType::Redirect(source.clone()),
+            });
+        let stream_id = generate_pipeline_id(&video_and_stream_information);
+        let lifecycle = LifecycleHandle::lazy();
+        let cooldown = Arc::new(Mutex::new(None));
+
+        let managed_stream = Stream {
+            state: Arc::new(RwLock::new(None)),
+            pipeline_id: Arc::new(stream_id),
+            video_and_stream_information: Arc::new(RwLock::new(video_and_stream_information)),
+            error: Arc::new(RwLock::new(Ok(()))),
+            terminated: Arc::new(RwLock::new(false)),
+            watcher_handle: None,
+            lifecycle: lifecycle.clone(),
+            thumbnail_cooldown: cooldown.clone(),
+            mavlink_camera: Arc::new(RwLock::new(None)),
+            active_webrtc_sessions: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        };
+
+        manager::Manager::add_stream(managed_stream).await.unwrap();
+
+        // Shut down the lifecycle actor so lifecycle.add_consumer() deterministically fails.
+        lifecycle.shutdown().await.unwrap();
+
+        let first = manager::get_jpeg_thumbnail_from_source(source.clone(), 70, None).await;
+        assert!(
+            matches!(first, Some(Err(_))),
+            "expected thumbnail request to fail when lifecycle actor is closed, got {first:?}"
+        );
+        assert!(
+            cooldown.lock().unwrap().is_none(),
+            "thumbnail_cooldown must be reset to None after add_consumer() failure"
+        );
+
+        // A subsequent request (different quality to bypass the 1s response cache)
+        // must re-enter the first-request path and fail promptly rather than
+        // skipping add_consumer() and stalling in the 30s readiness loop.
+        let second = tokio::time::timeout(
+            Duration::from_secs(5),
+            manager::get_jpeg_thumbnail_from_source(source, 71, None),
+        )
+        .await
+        .expect("subsequent thumbnail request should fail promptly, not stall for 30s");
+        assert!(
+            matches!(second, Some(Err(_))),
+            "expected second thumbnail request to fail, got {second:?}"
+        );
+        assert!(
+            cooldown.lock().unwrap().is_none(),
+            "thumbnail_cooldown must stay None after repeated add_consumer() failure"
+        );
+
+        crate::stream::manager::remove_all_streams().await.unwrap();
+    }
 }
