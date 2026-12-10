@@ -204,7 +204,9 @@ impl FakePipeline {
             }
         };
 
-        let pipeline = gst::parse::launch(&description)?;
+        let pipeline = gst::parse::launch(&crate::stream::gst::utils::adapt_launch_description(
+            &description,
+        ))?;
 
         let pipeline = pipeline
             .downcast::<gst::Pipeline>()

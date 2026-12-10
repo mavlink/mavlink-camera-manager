@@ -1326,16 +1326,18 @@ mod tests {
 
     fn spawn_h264_udp_sender(port: u16) -> ::gst::Pipeline {
         ::gst::init().unwrap();
-        let pipeline = ::gst::parse::launch(&format!(
-            concat!(
-                "videotestsrc is-live=true pattern=ball do-timestamp=true",
-                " ! video/x-raw,width=160,height=120,framerate=30/1",
-                " ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=500",
-                " ! h264parse config-interval=-1",
-                " ! rtph264pay aggregate-mode=zero-latency config-interval=-1 pt=96",
-                " ! udpsink host=127.0.0.1 port={port}",
+        let pipeline = ::gst::parse::launch(&crate::stream::gst::utils::adapt_launch_description(
+            &format!(
+                concat!(
+                    "videotestsrc is-live=true pattern=ball do-timestamp=true",
+                    " ! video/x-raw,width=160,height=120,framerate=30/1",
+                    " ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=500",
+                    " ! h264parse config-interval=-1",
+                    " ! rtph264pay aggregate-mode=zero-latency config-interval=-1 pt=96",
+                    " ! udpsink host=127.0.0.1 port={port}",
+                ),
+                port = port,
             ),
-            port = port,
         ))
         .unwrap()
         .downcast::<::gst::Pipeline>()
@@ -1346,16 +1348,18 @@ mod tests {
 
     fn spawn_h265_udp_sender(port: u16) -> ::gst::Pipeline {
         ::gst::init().unwrap();
-        let pipeline = ::gst::parse::launch(&format!(
-            concat!(
-                "videotestsrc is-live=true pattern=ball do-timestamp=true",
-                " ! video/x-raw,width=160,height=120,framerate=30/1,format=I420",
-                " ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=500",
-                " ! h265parse config-interval=-1",
-                " ! rtph265pay aggregate-mode=zero-latency config-interval=-1 pt=96",
-                " ! udpsink host=127.0.0.1 port={port}",
+        let pipeline = ::gst::parse::launch(&crate::stream::gst::utils::adapt_launch_description(
+            &format!(
+                concat!(
+                    "videotestsrc is-live=true pattern=ball do-timestamp=true",
+                    " ! video/x-raw,width=160,height=120,framerate=30/1,format=I420",
+                    " ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=500",
+                    " ! h265parse config-interval=-1",
+                    " ! rtph265pay aggregate-mode=zero-latency config-interval=-1 pt=96",
+                    " ! udpsink host=127.0.0.1 port={port}",
+                ),
+                port = port,
             ),
-            port = port,
         ))
         .unwrap()
         .downcast::<::gst::Pipeline>()

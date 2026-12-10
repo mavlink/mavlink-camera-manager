@@ -207,7 +207,9 @@ impl RTSPServer {
 
         debug!("RTSP Server description: {description:#?}");
 
-        factory.set_launch(&description);
+        factory.set_launch(&crate::stream::gst::utils::adapt_launch_description(
+            &description,
+        ));
 
         let path_owned = path.to_string();
         factory.connect_media_configure(move |_factory, media| {
