@@ -275,12 +275,23 @@ impl PipelineRunner {
                     "Unable to access the Pipeline ({pipeline_name:?}) from its weak reference",
                 )?;
 
+                // `stop()` aborts this task, but an abort only lands at an await
+                // point, so it may be mid-way here. Teardown's `set_state(Null)`
+                // waits on GStreamer's state lock for an in-flight change; if it
+                // ran before ours, undo the Playing we just set.
+                if stopped.load(Ordering::Acquire) {
+                    return Ok(());
+                }
                 if pipeline.current_state() != gst::State::Playing
                     && let Err(error) = pipeline.set_state(gst::State::Playing)
                 {
                     return Err(anyhow!(
                         "Failed setting Pipeline {pipeline_name:?} to Playing state. Reason: {error:?}"
                     ));
+                }
+                if stopped.load(Ordering::Acquire) {
+                    let _ = pipeline.set_state(gst::State::Null);
+                    return Ok(());
                 }
 
                 if let Err(error) =
