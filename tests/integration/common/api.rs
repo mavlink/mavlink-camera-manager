@@ -463,8 +463,36 @@ pub async fn start_webrtc_session(
         >,
     >,
 )> {
-    let (bind, _available, sink, stream) =
-        webrtc_signalling_handshake(signalling_url, None, crate::common::timeouts::SETUP).await?;
+    start_webrtc_session_as(signalling_url, None).await
+}
+
+/// Like `start_webrtc_session`, but starts the session as `consumer_id`
+/// (when given) instead of the peer ID the server assigned to this
+/// connection, to act as a consumer that reconnects or opens another stream.
+pub async fn start_webrtc_session_as(
+    signalling_url: &str,
+    consumer_id: Option<uuid::Uuid>,
+) -> Result<(
+    BindAnswer,
+    futures::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        tokio_tungstenite::tungstenite::Message,
+    >,
+    futures::stream::SplitStream<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    >,
+)> {
+    let (bind, _available, sink, stream) = webrtc_signalling_handshake(
+        signalling_url,
+        None,
+        consumer_id,
+        crate::common::timeouts::SETUP,
+    )
+    .await?;
     Ok((bind, sink, stream))
 }
 
@@ -491,12 +519,13 @@ pub async fn start_webrtc_session_for_producer(
         >,
     >,
 )> {
-    webrtc_signalling_handshake(signalling_url, Some(producer_name), timeout).await
+    webrtc_signalling_handshake(signalling_url, Some(producer_name), None, timeout).await
 }
 
 async fn webrtc_signalling_handshake(
     signalling_url: &str,
     producer_name: Option<&str>,
+    consumer_id: Option<uuid::Uuid>,
     timeout: Duration,
 ) -> Result<(
     BindAnswer,
@@ -557,10 +586,11 @@ async fn webrtc_signalling_handshake(
             sink.send(Message::Text(text.into())).await?;
             let raw = next_signalling_text(&mut stream).await?;
             let proto: Protocol = serde_json::from_str(&raw)?;
-            let consumer_id = match proto.message {
-                protocol::Message::Answer(Answer::PeerId(a)) => a.id,
+            let peer_id = match proto.message {
+                protocol::Message::Answer(Answer::PeerId(answer)) => answer.id,
                 other => anyhow::bail!("expected PeerId, got {other:?}"),
             };
+            let consumer_id = consumer_id.unwrap_or(peer_id);
 
             let text = serde_json::to_string(&ask(Question::AvailableStreams))?;
             sink.send(Message::Text(text.into())).await?;
