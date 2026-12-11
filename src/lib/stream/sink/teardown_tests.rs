@@ -743,6 +743,35 @@ async fn pipeline_runner_stop_before_start_drops_teardown_bus_messages() {
     );
 }
 
+/// `stop()` aborts the runner task, but an abort only lands at an await point:
+/// a runner already past `start.recv()` still sets the pipeline to Playing, after
+/// teardown nulled it, leaving a live pipeline to be dropped (GStreamer-CRITICAL,
+/// then abort). A stopped runner must not leave the pipeline running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn pipeline_runner_start_after_stop_does_not_play_the_pipeline() {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch("videotestsrc is-live=true ! fakesink sync=false")
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+    let stream = stream_information(&["udp://127.0.0.1:9"], VideoEncodeType::H264);
+    let runner =
+        PipelineRunner::try_new(&pipeline, &Arc::new(Uuid::new_v4()), true, &stream).unwrap();
+    // Let the runner reach its wait for the start command, then stop it the way
+    // a racing `stop()` is seen by a task that is already running.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    runner.stop_flag().store(true, Ordering::SeqCst);
+    runner.start().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        pipeline.current_state(),
+        gst::State::Null,
+        "a stopped runner must not play the pipeline"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial]
 async fn pipeline_runner_stop_after_playing_drops_teardown_bus_messages() {
