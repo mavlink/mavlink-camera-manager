@@ -1,6 +1,7 @@
 mod mixed;
 mod recovery;
 mod rtsp;
+mod session_dedupe;
 mod state_transitions;
 mod thumbnail;
 mod webrtc;
