@@ -743,6 +743,35 @@ async fn pipeline_runner_stop_before_start_drops_teardown_bus_messages() {
     );
 }
 
+/// `stop()` aborts the runner task, but an abort only lands at an await point:
+/// a runner already past `start.recv()` still sets the pipeline to Playing, after
+/// teardown nulled it, leaving a live pipeline to be dropped (GStreamer-CRITICAL,
+/// then abort). A stopped runner must not leave the pipeline running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn pipeline_runner_start_after_stop_does_not_play_the_pipeline() {
+    gst::init().unwrap();
+    let pipeline = gst::parse::launch("videotestsrc is-live=true ! fakesink sync=false")
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+    let stream = stream_information(&["udp://127.0.0.1:9"], VideoEncodeType::H264);
+    let runner =
+        PipelineRunner::try_new(&pipeline, &Arc::new(Uuid::new_v4()), true, &stream).unwrap();
+    // Let the runner reach its wait for the start command, then stop it the way
+    // a racing `stop()` is seen by a task that is already running.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    runner.stop_flag().store(true, Ordering::SeqCst);
+    runner.start().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        pipeline.current_state(),
+        gst::State::Null,
+        "a stopped runner must not play the pipeline"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial]
 async fn pipeline_runner_stop_after_playing_drops_teardown_bus_messages() {
@@ -941,6 +970,46 @@ async fn webrtc_shutdown_session_stops_runner_before_releasing_request_pad() {
     assert!(
         stopped_at_unlink.load(Ordering::SeqCst),
         "pipeline_runner.stop() must run before release_request_pad so teardown errors are dropped"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn webrtc_offer_created_after_shutdown_is_dropped() {
+    gst::init().unwrap();
+    let stream = stream_information(&["udp://127.0.0.1:9"], VideoEncodeType::H264);
+    let session_id = Uuid::new_v4();
+    // Keep the receiver alive: the sender must not be what stops the offer.
+    let (sender, _receiver) = mpsc::unbounded_channel();
+    let bind = BindAnswer {
+        consumer_id: Uuid::new_v4(),
+        producer_id: Uuid::new_v4(),
+        session_id,
+    };
+    let sink = WebRTCSink::try_new(bind, sender, &stream).unwrap();
+    let offer = gst_webrtc::WebRTCSessionDescription::new(
+        gst_webrtc::WebRTCSDPType::Offer,
+        gst_sdp::SDPMessage::parse_buffer(
+            b"v=0\r\n\
+              o=- 0 0 IN IP4 127.0.0.1\r\n\
+              s=-\r\n\
+              t=0 0\r\n\
+              m=video 9 UDP/TLS/RTP/SAVPF 96\r\n\
+              c=IN IP4 0.0.0.0\r\n\
+              a=rtpmap:96 H264/90000\r\n",
+        )
+        .unwrap(),
+    );
+    assert!(
+        sink.on_offer_created_for_test(&offer).is_ok(),
+        "a live session must still send its offer"
+    );
+
+    sink.shutdown_session();
+
+    assert!(
+        sink.on_offer_created_for_test(&offer).is_err(),
+        "a create-offer promise landing after shutdown must not re-enter webrtcbin"
     );
 }
 

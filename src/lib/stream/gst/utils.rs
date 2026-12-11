@@ -113,8 +113,8 @@ pub fn check_all_plugins() -> Result<()> {
                 missing_required.push(requirement_display);
             }
             (false, false) => {
-                warn!(
-                    "Optional GStreamer plugin requirement {requirement_display} is not met: Some features may not be available"
+                debug!(
+                    "Optional GStreamer plugin {requirement_display} is not present: related features will be unavailable"
                 );
             }
             _ => (),
@@ -181,7 +181,10 @@ pub fn set_plugin_rank(plugin_name: &str, rank: gst::Rank) -> Result<()> {
 /// under `MANAGER.write()` and stalls every HTTP and MAVLink handler.
 #[instrument(level = "debug", skip_all)]
 pub fn set_element_state_null(element: &gst::Element) {
-    if element.current_state() == gst::State::Null {
+    // Not `current_state()`: it stays Null while a change to Playing is in
+    // flight on another thread, and skipping then leaves the element running.
+    let (_, current, pending) = element.state(gst::ClockTime::ZERO);
+    if current == gst::State::Null && pending == gst::State::VoidPending {
         return;
     }
     if let Err(error) = element.set_state(gst::State::Null) {
@@ -663,24 +666,24 @@ pub fn excise_single_element(element: &gst::Element) -> Result<()> {
         .unwrap_or_default();
 
     debug!(
-        "Excising {name}: unlinking {upstream_elem}:{} → {name} → {downstream_elem}:{}",
+        "Excising {name}: unlinking {upstream_elem}:{} -> {name} -> {downstream_elem}:{}",
         upstream_pad.name(),
         downstream_pad.name(),
     );
 
     upstream_pad
         .unlink(&sink_pad)
-        .map_err(|e| anyhow!("unlink upstream→element: {e}"))?;
+        .map_err(|error| anyhow!("unlink upstream->element: {error}"))?;
     src_pad
         .unlink(&downstream_pad)
-        .map_err(|e| anyhow!("unlink element→downstream: {e}"))?;
+        .map_err(|error| anyhow!("unlink element->downstream: {error}"))?;
 
     upstream_pad
         .link(&downstream_pad)
-        .map_err(|e| anyhow!("relink upstream→downstream: {e:?}"))?;
+        .map_err(|error| anyhow!("relink upstream->downstream: {error:?}"))?;
 
     debug!(
-        "Excising {name}: relinked {upstream_elem}:{} → {downstream_elem}:{}",
+        "Excising {name}: relinked {upstream_elem}:{} -> {downstream_elem}:{}",
         upstream_pad.name(),
         downstream_pad.name(),
     );
