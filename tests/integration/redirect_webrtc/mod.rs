@@ -18,26 +18,40 @@ pub(super) use crate::common::{
 
 pub(super) const TIMEOUT: Duration = FACTORY_READY;
 
-/// Start MCM with a lazy redirect receiver on the given port, and an
-/// external GStreamer sender providing H264 RTP to that port. The redirect
-/// is lazy -- the test functions trigger the wake-up chain themselves.
-pub(super) async fn setup_udp_redirect() -> (McmProcess, McmClient, std::process::Child) {
+/// Start MCM with a lazy redirect receiver named `producer_name`, and an
+/// external GStreamer sender providing `codec` RTP (encoded with `profile`,
+/// or the encoder default for `None`) to its UDP port. The redirect is
+/// lazy -- the test functions trigger the wake-up chain themselves.
+pub(super) async fn setup_udp_redirect_with(
+    codec: Codec,
+    profile: Option<&str>,
+    producer_name: &str,
+) -> (McmProcess, McmClient, std::process::Child) {
     let udp_port = allocate_udp_ports(1).unwrap()[0];
-    let mut sender = spawn_udp_sender(Codec::H264, None, "127.0.0.1", udp_port);
+    let mut sender = spawn_udp_sender(codec, profile, "127.0.0.1", udp_port);
 
-    // Give the sender time to start producing frames
+    // Give the sender time to start producing frames so the tee caps
+    // carry the real profile by the time the redirect is created.
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     let mcm = McmProcess::start().await.unwrap();
     let client = McmClient::new(&mcm.rest_url());
 
-    let redirect = McmClient::build_redirect_udp("redirect_receiver", "127.0.0.1", udp_port);
-    client.create_stream(&redirect).await.unwrap_or_else(|e| {
-        sender.kill().ok();
-        panic!("failed to create redirect stream: {e}");
-    });
+    let redirect = McmClient::build_redirect_udp(producer_name, "127.0.0.1", udp_port);
+    client
+        .create_stream(&redirect)
+        .await
+        .unwrap_or_else(|error| {
+            sender.kill().ok();
+            panic!("failed to create redirect stream: {error}");
+        });
 
     (mcm, client, sender)
+}
+
+/// [`setup_udp_redirect_with`] for H264 with the encoder's default profile.
+pub(super) async fn setup_udp_redirect() -> (McmProcess, McmClient, std::process::Child) {
+    setup_udp_redirect_with(Codec::H264, None, "redirect_receiver").await
 }
 
 /// Start MCM with a lazy Fake H264 RTSP stream and a lazy Redirect RTSP
@@ -78,22 +92,9 @@ pub(super) async fn setup_fake_rtsp_and_redirect(path: &str) -> (McmProcess, Mcm
     (mcm, client)
 }
 
+/// [`setup_udp_redirect_with`] for H265 with the encoder's default profile.
 pub(super) async fn setup_h265_udp_redirect() -> (McmProcess, McmClient, std::process::Child) {
-    let udp_port = allocate_udp_ports(1).unwrap()[0];
-    let mut sender = spawn_udp_sender(Codec::H265, None, "127.0.0.1", udp_port);
-
-    tokio::time::sleep(Duration::from_secs(2)).await;
-
-    let mcm = McmProcess::start().await.unwrap();
-    let client = McmClient::new(&mcm.rest_url());
-
-    let redirect = McmClient::build_redirect_udp("redirect_receiver", "127.0.0.1", udp_port);
-    client.create_stream(&redirect).await.unwrap_or_else(|e| {
-        sender.kill().ok();
-        panic!("failed to create redirect stream: {e}");
-    });
-
-    (mcm, client, sender)
+    setup_udp_redirect_with(Codec::H265, None, "redirect_receiver").await
 }
 
 pub(super) async fn setup_fake_h265_rtsp_and_redirect(path: &str) -> (McmProcess, McmClient) {
