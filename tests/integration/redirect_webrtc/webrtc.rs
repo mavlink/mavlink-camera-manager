@@ -1,15 +1,4 @@
 use super::*;
-use stream_clients::protocol::{Message, Negotiation, Protocol, RTCSessionDescription};
-
-fn sdp_offer_text(proto: Protocol) -> Option<String> {
-    match proto.message {
-        Message::Negotiation(Negotiation::MediaNegotiation(media)) => match media.sdp {
-            RTCSessionDescription::Offer(sdp) => Some(sdp.sdp),
-            _ => None,
-        },
-        _ => None,
-    }
-}
 
 /// The redirect stream must appear in the signalling server's available
 /// streams list and a WebRTC session must be creatable against it.
@@ -47,26 +36,7 @@ async fn test_redirect_webrtc_session_and_sdp_offer() {
 
     // Wait for an SDP offer (Negotiation message) from the server.
     // The server sends the offer asynchronously after session creation.
-    use futures::StreamExt;
-    let sdp_offer = tokio::time::timeout(TIMEOUT, async {
-        while let Some(Ok(msg)) = ws_stream.next().await {
-            let text = match msg.into_text() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            let proto: Result<Protocol, _> = serde_json::from_str(&text);
-            let Ok(proto) = proto else { continue };
-            if let Some(sdp) = sdp_offer_text(proto) {
-                return Some(sdp);
-            }
-        }
-        None
-    })
-    .await;
-
-    let sdp_text = sdp_offer
-        .expect("should receive negotiation message")
-        .expect("ws stream should not close before SDP offer");
+    let sdp_text = read_offer_sdp_text(&mut ws_stream).await;
 
     // The negotiation message should contain an SDP offer with H264
 
@@ -106,26 +76,7 @@ async fn test_rtsp_redirect_webrtc_session_and_sdp_offer() {
         "bind producer_id must match the RTSP redirect stream"
     );
 
-    use futures::StreamExt;
-    let sdp_offer = tokio::time::timeout(TIMEOUT, async {
-        while let Some(Ok(msg)) = ws_stream.next().await {
-            let text = match msg.into_text() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            let proto: Result<Protocol, _> = serde_json::from_str(&text);
-            let Ok(proto) = proto else { continue };
-            if let Some(sdp) = sdp_offer_text(proto) {
-                return Some(sdp);
-            }
-        }
-        None
-    })
-    .await;
-
-    let sdp_text = sdp_offer
-        .expect("should receive negotiation message")
-        .expect("ws stream should not close before SDP offer");
+    let sdp_text = read_offer_sdp_text(&mut ws_stream).await;
 
     assert!(
         sdp_text.contains("H264") || sdp_text.contains("h264"),
@@ -161,26 +112,7 @@ async fn test_h265_redirect_webrtc_session_and_sdp_offer() {
         "bind producer_id must match the H265 redirect stream"
     );
 
-    use futures::StreamExt;
-    let sdp_offer = tokio::time::timeout(TIMEOUT, async {
-        while let Some(Ok(msg)) = ws_stream.next().await {
-            let text = match msg.into_text() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            let proto: Result<Protocol, _> = serde_json::from_str(&text);
-            let Ok(proto) = proto else { continue };
-            if let Some(sdp) = sdp_offer_text(proto) {
-                return Some(sdp);
-            }
-        }
-        None
-    })
-    .await;
-
-    let sdp_text = sdp_offer
-        .expect("should receive negotiation message")
-        .expect("ws stream should not close before SDP offer");
+    let sdp_text = read_offer_sdp_text(&mut ws_stream).await;
 
     assert!(
         sdp_text.contains("H265") || sdp_text.contains("h265"),
@@ -217,26 +149,7 @@ async fn test_h265_rtsp_redirect_webrtc_session_and_sdp_offer() {
         "bind producer_id must match the H265 RTSP redirect stream"
     );
 
-    use futures::StreamExt;
-    let sdp_offer = tokio::time::timeout(TIMEOUT, async {
-        while let Some(Ok(msg)) = ws_stream.next().await {
-            let text = match msg.into_text() {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            let proto: Result<Protocol, _> = serde_json::from_str(&text);
-            let Ok(proto) = proto else { continue };
-            if let Some(sdp) = sdp_offer_text(proto) {
-                return Some(sdp);
-            }
-        }
-        None
-    })
-    .await;
-
-    let sdp_text = sdp_offer
-        .expect("should receive negotiation message")
-        .expect("ws stream should not close before SDP offer");
+    let sdp_text = read_offer_sdp_text(&mut ws_stream).await;
 
     assert!(
         sdp_text.contains("H265") || sdp_text.contains("h265"),
