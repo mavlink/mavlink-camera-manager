@@ -181,7 +181,10 @@ pub fn set_plugin_rank(plugin_name: &str, rank: gst::Rank) -> Result<()> {
 /// under `MANAGER.write()` and stalls every HTTP and MAVLink handler.
 #[instrument(level = "debug", skip_all)]
 pub fn set_element_state_null(element: &gst::Element) {
-    if element.current_state() == gst::State::Null {
+    // Not `current_state()`: it stays Null while a change to Playing is in
+    // flight on another thread, and skipping then leaves the element running.
+    let (_, current, pending) = element.state(gst::ClockTime::ZERO);
+    if current == gst::State::Null && pending == gst::State::VoidPending {
         return;
     }
     if let Err(error) = element.set_state(gst::State::Null) {
