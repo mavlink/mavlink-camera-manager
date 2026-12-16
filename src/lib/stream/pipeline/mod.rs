@@ -400,3 +400,64 @@ async fn wait_for_rtp_caps(tee_sink: &gst::Pad) -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sink pad runs its probes before its event function and stores the
+    /// sticky caps only after it. A wait that starts while the caps event is
+    /// still inside the tee sees neither the event nor `current_caps()`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wait_for_rtp_caps_sees_caps_that_are_still_inside_the_tee() {
+        gst::init().unwrap();
+        let pipeline = gst::parse::launch(concat!(
+            "videotestsrc is-live=true ! video/x-raw,width=160,height=120,framerate=30/1",
+            " ! x264enc tune=zerolatency speed-preset=ultrafast",
+            " ! rtph264pay ! tee name=tee ! fakesink",
+        ))
+        .unwrap()
+        .downcast::<gst::Pipeline>()
+        .unwrap();
+        let tee = pipeline.by_name("tee").unwrap();
+        let tee_sink = tee.static_pad("sink").unwrap();
+
+        // Hold the caps event inside the tee, after the sink pad probes ran.
+        let (in_flight_tx, in_flight_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        tee.src_pads()[0].add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_pad, info| {
+            if let Some(gst::PadProbeData::Event(ref event)) = info.data
+                && matches!(event.view(), gst::EventView::Caps(_))
+            {
+                let _ = in_flight_tx.send(());
+                let _ = release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5));
+            }
+            gst::PadProbeReturn::Ok
+        });
+
+        pipeline.set_state(gst::State::Playing).unwrap();
+        in_flight_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("caps event must reach the tee");
+        assert!(
+            tee_sink.current_caps().is_none(),
+            "the caps must not be stored while the event is inside the tee"
+        );
+
+        let waiting_tee_sink = tee_sink.clone();
+        let wait = tokio::spawn(async move { wait_for_rtp_caps(&waiting_tee_sink).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release_tx.send(()).unwrap();
+
+        let result = tokio::time::timeout(Duration::from_secs(2), wait).await;
+        pipeline.set_state(gst::State::Null).unwrap();
+        result
+            .expect("wait_for_rtp_caps must see caps stored after the wait started")
+            .unwrap()
+            .unwrap();
+    }
+}
