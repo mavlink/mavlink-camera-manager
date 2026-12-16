@@ -17,7 +17,9 @@ jobs:
     container:
       image: ${{ matrix.container }}
       # Privileged so the job can point kernel.core_pattern at a path inside the container.
-      options: --privileged --ulimit core=-1
+      # Docker's default 64 MB /dev/shm runs out when the parallel tests create zenoh
+      # shared-memory segments, and zenoh then panics with ENOMEM.
+      options: --privileged --ulimit core=-1 --shm-size=1g
     name: "GStreamer ${{ matrix.gst }} (${{ matrix.container }})"
     env:
       DEBIAN_FRONTEND: noninteractive
